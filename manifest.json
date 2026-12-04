@@ -1,0 +1,47 @@
+{
+  "manifest_version": 3,
+  "name": "ShiftView",
+  "version": "0.1.0",
+  "description": "Shift+Click in-tab link preview over a blurred backdrop that preserves your sign-in state — built to replace Arc/Dia Peek.",
+  "minimum_chrome_version": "102",
+  "permissions": [
+    "storage",
+    "contextMenus",
+    "cookies",
+    "declarativeNetRequest"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "ShiftView settings"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["shared.js", "content.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "commands": {
+    "promote-to-tab": {
+      "suggested_key": {
+        "default": "Alt+Shift+E",
+        "mac": "Alt+Shift+E"
+      },
+      "description": "Open current ShiftView preview in a full tab"
+    },
+    "close-preview": {
+      "suggested_key": {
+        "default": "Alt+Shift+W",
+        "mac": "Alt+Shift+W"
+      },
+      "description": "Close current ShiftView preview"
+    }
+  }
+}

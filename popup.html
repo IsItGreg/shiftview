@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>ShiftView Settings</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>ShiftView</h1>
+      <span class="subtitle">In-tab link preview</span>
+    </div>
+    <label class="switch" title="Enable or disable ShiftView">
+      <input type="checkbox" id="enabled" />
+      <span class="slider"></span>
+    </label>
+  </header>
+
+  <main id="controls">
+    <section class="section">
+      <div class="section-head">
+        <h2>Click Trigger</h2>
+        <span id="trigger-preview" class="badge"></span>
+      </div>
+      <div class="modifier-row" role="group" aria-label="Modifier keys">
+        <button type="button" class="mod-btn" data-mod="shift" aria-pressed="false"></button>
+        <button type="button" class="mod-btn" data-mod="alt" aria-pressed="false"></button>
+        <button type="button" class="mod-btn" data-mod="ctrl" aria-pressed="false"></button>
+        <button type="button" class="mod-btn" data-mod="meta" aria-pressed="false"></button>
+      </div>
+      <label class="check-row compact">
+        <input type="checkbox" id="middle-click" />
+        <span>Also open on Middle Click</span>
+      </label>
+      <p class="hint">
+        Right-click any link &rarr; <strong>Open link in ShiftView</strong> also works anytime.
+      </p>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>Panel Size</h2>
+      </div>
+      <div class="segmented" role="group" aria-label="ShiftView panel size">
+        <button type="button" class="seg-btn" data-size="compact">Compact</button>
+        <button type="button" class="seg-btn" data-size="balanced">Balanced</button>
+        <button type="button" class="seg-btn" data-size="large">Large</button>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>Behavior</h2>
+      </div>
+      <div class="toggles">
+        <label class="check-row">
+          <input type="checkbox" id="click-backdrop" />
+          <span>Click blurred background to dismiss</span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="blur-backdrop" />
+          <span>Blur page behind ShiftView panel</span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="escape-to-close" />
+          <span>Press <kbd>Esc</kbd> to dismiss (double-<kbd>Esc</kbd> in inputs)</span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="preserve-cookies" />
+          <span>Preserve cross-site sign-in cookies (Vercel, GitHub, etc.)</span>
+        </label>
+      </div>
+    </section>
+
+    <section class="section shortcuts">
+      <div class="section-head">
+        <h2>Shortcuts</h2>
+        <button type="button" id="open-shortcuts" class="link-btn">Customize</button>
+      </div>
+      <div class="shortcut-list">
+        <div class="shortcut-row">
+          <span>Open in full tab</span>
+          <span class="keys" id="key-promote"></span>
+        </div>
+        <div class="shortcut-row">
+          <span>Close preview</span>
+          <span class="keys" id="key-close"></span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="shared.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
