@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>ShiftView settings</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0; background:#0b1426; color:#f8fbff; font-family:-apple-system, BlinkMacSystemFont, sans-serif; -webkit-font-smoothing:antialiased}
+main {height:800px; display:grid; align-items:center; grid-template-columns:52% 48%; background:radial-gradient(ellipse at 88% 80%, #2c5bac, transparent 46%), radial-gradient(ellipse at 63% 45%, #1c376c, transparent 62%); position:relative; overflow:hidden}
+main::before {content:"";position:absolute;inset:0;background-size:48px 48px; background-image:linear-gradient(to right, #b4d6ff1a 1px, transparent 1px),linear-gradient(#b4d6ff1a 1px, transparent 1px);mask-image:linear-gradient(90deg,transparent 35%,black)}
+article {padding-left:90px;z-index:1}
+header {display:flex;align-items:center;gap:13px; font-size:24px;font-weight:640;letter-spacing:-.7px}
+kbd {display:inline-block;color:#acd3ff;border:1px solid #629dff77; border-radius:10px;background:#1d3357;padding:6px 11px;font:600 22px -apple-system}
+h1 {font-size:72px;line-height:1.01;letter-spacing:-3.6px; margin:49px 0 24px;font-weight:690}
+h1 span {color:#83bdff}
+p {color:#c0cee3; font-size:23px; line-height:1.46; max-width:490px; letter-spacing:-.2px; margin:0 0 40px}
+a {color:#e8f2ff;font-size:19px;font-weight:550;text-underline-offset:6px;text-decoration-color:#82baff}
+small {display:block;color:#91aacd; font-size:15px; margin-top:21px}
+aside {z-index:1;justify-self:center; transform:translateX(-40px)}
+img {display:block; border-radius:15px; box-shadow:0 30px 80px #03091b88;max-height:695px;}
+</style>
+<main>
+<article>
+  <header><kbd>⇧</kbd> ShiftView</header>
+  <h1>Pick your<br><span>shortcut.</span></h1>
+  <p>Start with Shift + Click or pick your own combination. Choose a preview size and decide how to dismiss it.</p>
+  <a href="https://stats.test/weekly">Open the report ↗</a>
+  <small>Hold Shift as you click to preview the link.</small>
+</article>
+<aside><img src="/settings.png" alt="ShiftView extension settings"></aside>
+</main>
+</html>

@@ -25,6 +25,7 @@
 
   const STORAGE_KEYS = Object.freeze({
     SETTINGS: 'shiftViewSettings',
+    TRUSTED: 'shiftViewTrustedPairs',
   });
 
   function hasAnyModifier(modifiers) {
@@ -167,107 +168,42 @@
       }
     }
 
-    return unwrapRedirectUrl(parsed.href);
+    return webUrl(unwrapRedirectUrl(parsed.href));
   }
 
-  function isValidHeaderCookieToken(str) {
-    if (typeof str !== 'string') return false;
-    // HTTP header values in Chrome DNR must be printable ASCII/Latin1 without CR/LF/NUL.
-    for (let i = 0; i < str.length; i++) {
-      const code = str.charCodeAt(i);
-      if (code < 0x20 || code === 0x7f || code > 0xff) return false;
-    }
-    return true;
-  }
-
-  /**
-   * Formats cookie array from chrome.cookies.getAll into Cookie request header groups,
-   * splitting host-only cookies from parent domain cookies and skipping any invalid header values.
-   */
-  function buildCookieRuleGroups(targetHostname, cookies) {
-    if (!targetHostname || !Array.isArray(cookies) || cookies.length === 0) {
-      return [];
-    }
-
-    const normalizedHost = targetHostname.toLowerCase();
-    const groups = [];
-
-    const validCookies = cookies.filter(
-      (c) =>
-        c &&
-        typeof c.name === 'string' &&
-        c.name.length > 0 &&
-        !c.name.includes(';') &&
-        !c.name.includes('=') &&
-        isValidHeaderCookieToken(c.name) &&
-        isValidHeaderCookieToken(String(c.value ?? ''))
-    );
-
-    const allPairs = [];
-    const seenAll = new Set();
-    for (const c of validCookies) {
-      if (seenAll.has(c.name)) continue;
-      seenAll.add(c.name);
-      allPairs.push(`${c.name}=${c.value}`);
-    }
-
-    if (allPairs.length > 0) {
-      groups.push({
-        domain: normalizedHost,
-        cookieHeader: allPairs.join('; '),
-        priority: 3,
-      });
-    }
-
-    // Group non-hostOnly domain cookies (e.g. ".vercel.com") so API subdomains like api.vercel.com
-    // also receive the site's domain-scoped session cookies.
-    const byParentDomain = new Map();
-    for (const c of validCookies) {
-      if (c.hostOnly) continue;
-      const dom = String(c.domain || '').replace(/^\./, '').toLowerCase();
-      if (!dom || dom === normalizedHost) continue;
-      if (!byParentDomain.has(dom)) byParentDomain.set(dom, []);
-      byParentDomain.get(dom).push(c);
-    }
-
-    for (const [dom, domCookies] of byParentDomain.entries()) {
-      const pairs = [];
-      const seen = new Set();
-      for (const c of domCookies) {
-        if (seen.has(c.name)) continue;
-        seen.add(c.name);
-        pairs.push(`${c.name}=${c.value}`);
-      }
-      if (pairs.length > 0) {
-        groups.push({
-          domain: dom,
-          cookieHeader: pairs.join('; '),
-          priority: 2,
-        });
-      }
-    }
-
-    return groups;
-  }
-
-  /**
-   * Naive registrable-site check for deciding whether an iframe is same-site vs cross-site.
-   */
-  function isLikelySameSite(urlA, urlB) {
+  // Validate again after unwrapping redirects and at extension message boundaries.
+  function webUrl(value) {
+    if (typeof value !== 'string') return null;
     try {
-      const hostA = new URL(urlA).hostname.toLowerCase();
-      const hostB = new URL(urlB).hostname.toLowerCase();
-      if (hostA === hostB) return true;
-      const partsA = hostA.split('.');
-      const partsB = hostB.split('.');
-      if (partsA.length < 2 || partsB.length < 2) return false;
-      return (
-        partsA[partsA.length - 1] === partsB[partsB.length - 1] &&
-        partsA[partsA.length - 2] === partsB[partsB.length - 2]
-      );
+      const url = new URL(value);
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+      return url.href;
     } catch {
-      return false;
+      return null;
     }
+  }
+
+  function secureOrigin(value) {
+    const url = webUrl(value);
+    return url?.startsWith('https://') ? new URL(url).origin : null;
+  }
+
+  // A grant is directional. A new embedding site, deployment, or port needs its own approval.
+  function trustPair(source, destination) {
+    const from = secureOrigin(source);
+    const to = secureOrigin(destination);
+    if (!from || !to) return null;
+    const pair = { from, to };
+    // Only the Arkham web app uses this companion API. Do not infer API
+    // hosts from page content, redirects, or a shared parent domain.
+    if (/^https:\/\/arkham-[a-z0-9-]*[a-z0-9]\.vercel\.arkm\.com$/.test(to)) {
+      pair.api = 'https://api.arkm.com';
+    }
+    return pair;
+  }
+
+  function samePair(a, b) {
+    return Boolean(a && b && a.from === b.from && a.to === b.to);
   }
 
   function formatDisplayAddress(urlString, pageTitle) {
@@ -311,8 +247,10 @@
     matchesClickTrigger,
     unwrapRedirectUrl,
     getPreviewableUrl: getPeekableUrl,
-    buildCookieRuleGroups,
-    isLikelySameSite,
+    webUrl,
+    secureOrigin,
+    trustPair,
+    samePair,
     formatDisplayAddress,
     formatTriggerLabel,
   };

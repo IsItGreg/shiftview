@@ -12,15 +12,15 @@
 
   const PEEK_FRAME_PREFIX = '__shiftview_modal_frame__:';
   const isTopFrame = window === window.top;
-  const isPeekFrame = !isTopFrame && typeof window.name === 'string' && window.name.startsWith(PEEK_FRAME_PREFIX);
-  const peekFrameToken = isPeekFrame ? window.name.slice(PEEK_FRAME_PREFIX.length) : null;
+  let isPeekFrame = false;
   const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
 
   let settings = normalizeSettings(null);
+  let nativePreview = false;
   let lastEditableEscapeAt = 0;
 
   // Top-frame modal state
-  let activeModal = null; // { host, shadow, backdrop, card, iframe, token, currentUrl, currentTitle, lastHost, loadingBar, addrHost, addrSep, addrDetail, copyBtn, copyIcon }
+  let activeModal = null;
 
   function isExtensionAlive() {
     return Boolean(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
@@ -53,12 +53,8 @@
   }
 
   function generateToken() {
-    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-      const bytes = new Uint8Array(12);
-      crypto.getRandomValues(bytes);
-      return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-    }
-    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    const bytes = crypto.getRandomValues(new Uint8Array(12));
+    return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
   }
 
   function getAnchorFromNode(node) {
@@ -149,17 +145,21 @@
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
+      const prevActive = document.activeElement;
       try {
         const ta = document.createElement('textarea');
         ta.value = text;
         ta.setAttribute('readonly', '');
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        ta.style.pointerEvents = 'none';
+        ta.style.cssText =
+          'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;';
         (document.body || document.documentElement).appendChild(ta);
+        ta.focus({ preventScroll: true });
         ta.select();
         const ok = document.execCommand('copy');
         ta.remove();
+        if (prevActive && typeof prevActive.focus === 'function') {
+          prevActive.focus({ preventScroll: true });
+        }
         return ok;
       } catch {
         return false;
@@ -173,6 +173,11 @@
 
   function applyModalSettings() {
     if (!activeModal) return;
+    if (!settings.enabled || (activeModal.trusted && !settings.preserveCookies)) {
+      closePeekModal();
+      return;
+    }
+    activeModal.signIn.hidden = !activeModal.options.hidden || !settings.preserveCookies || !activeModal.canTrust || activeModal.trusted;
     const preset = SIZE_PRESETS[settings.sizePreset] || SIZE_PRESETS.balanced;
     activeModal.card.style.width = `min(${preset.widthVw}vw, ${preset.maxWidthPx}px)`;
     activeModal.card.style.height = `min(${preset.heightVh}vh, ${preset.maxHeightPx}px)`;
@@ -199,61 +204,126 @@
   }
 
   function sendFrameCmd(cmd) {
-    if (!activeModal || !activeModal.iframe.contentWindow) return;
-    activeModal.iframe.contentWindow.postMessage(
-      { type: 'PEEK_FRAME_CMD', token: activeModal.token, cmd },
-      '*'
-    );
+    if (activeModal) safeSendMessage({ action: 'FRAME_CMD', token: activeModal.token, cmd });
   }
 
   function closePeekModal(clearRules = true) {
     if (!activeModal) return;
     const modal = activeModal;
     activeModal = null;
-
+    modal.observer.disconnect();
+    clearTimeout(modal.loadTimer);
     modal.backdrop.classList.remove('open');
     modal.backdrop.classList.add('closing');
-
-    setTimeout(() => {
-      modal.host.remove();
-    }, 140);
-
-    if (clearRules) {
-      safeSendMessage({ action: 'CLOSE_PEEK_IFRAME' });
-    }
+    setTimeout(() => modal.host.remove(), 140);
+    if (clearRules) safeSendMessage({ action: 'CLOSE_PEEK_IFRAME', token: modal.token });
   }
 
   async function promotePeekModal() {
-    if (!activeModal) return;
-    const url = activeModal.currentUrl;
-    const scroll = activeModal.lastScroll || null;
-    closePeekModal(false);
-    await safeSendMessage({ action: 'OPEN_IN_FULL_TAB', url, scroll });
+    const modal = activeModal;
+    if (!modal) return;
+    const response = await safeSendMessage({
+      action: 'OPEN_IN_FULL_TAB', token: modal.token, scroll: modal.lastScroll,
+    });
+    if (activeModal === modal && response?.ok) closePeekModal(false);
   }
 
-  async function navigateExistingModal(rawUrl) {
-    if (!activeModal) return;
-    const prepared = await safeSendMessage({
-      action: 'PREPARE_PEEK_IFRAME',
-      url: rawUrl,
-      pageUrl: window.location.href,
-    });
-    const finalUrl = prepared?.url || rawUrl;
-    if (!activeModal) return;
-
-    activeModal.currentTitle = '';
-    try {
-      activeModal.lastHost = new URL(finalUrl).hostname.toLowerCase();
-    } catch {
-      activeModal.lastHost = '';
+  function showOptions(modal, reason = 'blocked') {
+    modal.manualConsent = reason === 'manual';
+    modal.options.hidden = false;
+    modal.title.textContent = modal.api && !modal.trusted ? 'Use your Arkham sign-in?' :
+      reason === 'vercel' ? 'Use your Vercel sign-in?' :
+      modal.manualConsent ? 'Use your sign-in here?' : 'This page couldn’t open here';
+    const canTrust = modal.canTrust && !modal.trusted && settings.preserveCookies;
+    modal.choices.hidden = !canTrust;
+    modal.signIn.hidden = true;
+    if (canTrust) {
+      const scope = modal.api
+        ? 'This preview also uses your Arkham sign-in to read data from ' + new URL(modal.api).host + '. '
+        : 'Blocked previews may open in a separate window. ';
+      modal.description.textContent = 'Allow ' + location.host + ' to preview ' + new URL(modal.entryUrl).host +
+        ' with your sign-in? ShiftView uses the destination’s cookies and relaxes its frame restriction. ' +
+        scope + 'Only approve sites you trust.';
+    } else {
+      modal.description.textContent = 'The site may require a separate tab. You can continue there with your regular browser session.';
     }
-    updateModalAddress(finalUrl, '');
+    modal.back.hidden = !modal.manualConsent;
+    modal.options.querySelector('.full-tab').focus({ preventScroll: true });
+  }
+
+  async function navigateExistingModal(rawUrl, consent) {
+    const modal = activeModal;
+    if (!modal) return;
+    const previous = modal.token;
+    const token = generateToken();
+    modal.token = token;
+    modal.entryUrl = rawUrl;
+    modal.ready = false;
+    modal.manualConsent = false;
+    modal.canTrust = false;
+    modal.trusted = false;
+    modal.lastScroll = null;
+    modal.signIn.hidden = true;
+    modal.options.hidden = true;
+    clearTimeout(modal.loadTimer);
+    modal.card.hidden = false;
+    modal.iframe.remove();
+    updateModalAddress(rawUrl, '');
     setModalLoading(true);
-    activeModal.iframe.src = finalUrl;
+    const prepared = await safeSendMessage({
+      action: 'PREPARE_PEEK_IFRAME', token, previous, consent, url: rawUrl, api: consent ? modal.api : undefined,
+    });
+    if (activeModal?.token !== token) return;
+    if (!prepared?.ok) {
+      closePeekModal();
+      return;
+    }
+    modal.canTrust = prepared.canTrust;
+    modal.api = prepared.api;
+    modal.trusted = prepared.trusted;
+    modal.signIn.hidden = !prepared.canTrust || prepared.trusted || !settings.preserveCookies;
+    const frame = document.createElement('iframe');
+    modal.iframe = frame;
+    frame.title = 'ShiftView preview';
+    frame.referrerPolicy = 'no-referrer';
+    frame.name = prepared.name;
+    frame.src = prepared.src;
+
+    // Blocked navigations can also fire load. Only a reply from the
+    // registered document confirms that the preview is interactive.
+    modal.onFrameLoad = () => {
+      if (activeModal?.token !== token || modal.ready) return;
+      clearTimeout(modal.loadTimer);
+      modal.loadTimer = setTimeout(async () => {
+        if (activeModal?.token !== token || modal.ready) return;
+        setModalLoading(false);
+        if (modal.trusted) {
+          const result = await safeSendMessage({ action: 'BLOCKED', token });
+          if (activeModal?.token !== token || modal.ready) return;
+          if (result?.ok) {
+            modal.card.hidden = true;
+            frame.remove();
+            return;
+          }
+        }
+        showOptions(modal);
+      }, 300);
+    };
+    if (!modal.trusted) frame.addEventListener('load', modal.onFrameLoad);
+    else modal.loadTimer = setTimeout(async () => {
+      if (activeModal?.token !== token || modal.ready) return;
+      const expired = await safeSendMessage({ action: 'TIMEOUT', token });
+      if (expired?.ok && activeModal?.token === token && !modal.ready) {
+        frame.remove();
+        setModalLoading(false);
+        showOptions(modal);
+      }
+    }, 15000);
+    modal.wrap.prepend(frame);
   }
 
   async function openPeekModal(rawUrl) {
-    if (!isTopFrame || !isExtensionAlive()) return;
+    if (!isTopFrame || !isExtensionAlive() || !settings.enabled) return;
     if (!document.documentElement) return;
 
     // If a Peek modal is already open in this tab, reuse it smoothly.
@@ -262,16 +332,8 @@
       return;
     }
 
-    const token = generateToken();
     const expandHint = isMac ? '⌥⏎ or ⌥⇧E' : 'Alt+Enter or Alt+Shift+E';
-
-    // Prepare session DNR rules BEFORE creating/loading the iframe so the very first request
-    // bypasses X-Frame-Options/CSP and carries cross-site session cookies.
-    const preparePromise = safeSendMessage({
-      action: 'PREPARE_PEEK_IFRAME',
-      url: rawUrl,
-      pageUrl: window.location.href,
-    });
+    const copyHint = isMac ? '⌘⇧C' : 'Ctrl+Shift+C';
 
     const host = document.createElement('div');
     host.id = 'shiftview-extension-modal-host';
@@ -512,6 +574,49 @@
           display: block;
           background: #ffffff;
         }
+        [hidden] { display: none !important; }
+        .sign-in, .options button {
+          appearance: none;
+          font-size: 12px;
+          font-weight: 500;
+          background: #292b31;
+          border: 1px solid #41444d;
+          color: #e5e7eb;
+          border-radius: 7px;
+          padding: 6px 10px;
+          cursor: pointer;
+          white-space: nowrap;
+        }
+        .sign-in:hover, .options button:hover { background: #3c404b; }
+        .options {
+          position: absolute;
+          inset: 0;
+          background: #141518;
+          color: #f4f4f6;
+          display: grid;
+          align-content: center;
+          justify-items: center;
+          text-align: center;
+          padding: 20px;
+          overflow: auto;
+          line-height: 1.5;
+        }
+        .options strong { font-size: 18px; font-weight: 600; }
+        .options p {
+          max-width: 410px;
+          font-size: 14px;
+          margin: 10px 0 20px;
+          color: #b9bdc8;
+          overflow-wrap: anywhere;
+        }
+        .options button { padding: 9px 14px; font-size: 13px; margin: 4px; }
+        .options .choices p { font-size: 12px; margin: 6px 0 10px; }
+        .options .once { background: #2563eb; border-color: #4381ff; color: white; }
+        .options .once:hover { background: #1d4ed8; }
+        .options .full-tab, .options .return { color: #aac6ff; background: transparent; border-color: transparent; }
+        .options .full-tab:hover, .options .return:hover { text-decoration: underline; }
+        .addr-host { overflow: hidden; max-width: 70%; text-overflow: ellipsis; }
+        .frame-wrap { overflow: hidden; }
       </style>
 
       <div class="peek-backdrop" role="dialog" aria-modal="true" aria-label="ShiftView preview">
@@ -544,7 +649,8 @@
             </button>
 
             <div class="action-group">
-              <button type="button" class="icon-btn btn-copy" title="Copy URL" aria-label="Copy URL">
+              <button type="button" class="sign-in" hidden title="Use your sign-in for this site">Use sign-in</button>
+              <button type="button" class="icon-btn btn-copy" title="Copy URL (${copyHint})" aria-label="Copy URL">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
                   <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
                   <path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5.5"/>
@@ -570,10 +676,19 @@
           <div class="loading-track"><div class="loading-bar loading"></div></div>
 
           <div class="frame-wrap">
-            <iframe
-              allow="clipboard-read; clipboard-write; fullscreen; autoplay"
-              referrerpolicy="no-referrer-when-downgrade"
-            ></iframe>
+            <div class="options" hidden>
+              <strong></strong>
+              <p></p>
+              <div class="choices">
+                <button type="button" class="once">Allow once</button>
+                <button type="button" class="always">Always allow</button>
+                <p>“Allow once” lasts until you close this preview. “Always allow” remembers this exact pair of sites on this device.</p>
+              </div>
+              <div>
+                <button type="button" class="return">Back to preview</button>
+                <button type="button" class="full-tab">Open in full tab ↗</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -581,7 +696,9 @@
 
     const backdrop = shadow.querySelector('.peek-backdrop');
     const card = shadow.querySelector('.peek-card');
-    const iframe = shadow.querySelector('iframe');
+    const wrap = shadow.querySelector('.frame-wrap');
+    const options = shadow.querySelector('.options');
+    const signIn = shadow.querySelector('.sign-in');
     const loadingBar = shadow.querySelector('.loading-bar');
     const addrBtn = shadow.querySelector('.addr-btn');
     const addrHost = shadow.querySelector('.addr-host');
@@ -595,46 +712,54 @@
     const btnPromote = shadow.querySelector('.btn-promote');
     const btnClose = shadow.querySelector('.btn-close');
 
-    iframe.name = `${PEEK_FRAME_PREFIX}${token}`;
-
+    const observer = new MutationObserver(() => {
+      if (!host.isConnected && activeModal?.host === host) closePeekModal();
+    });
     activeModal = {
-      host,
-      shadow,
-      backdrop,
-      card,
-      iframe,
-      token,
-      currentUrl: rawUrl,
-      currentTitle: '',
-      lastHost: '',
-      lastScroll: null,
-      loadingBar,
-      addrBtn,
-      addrHost,
-      addrSep,
-      addrDetail,
-      copiedPill,
+      host, shadow, backdrop, card, wrap, options, signIn, observer,
+      iframe: document.createElement('iframe'), token: null,
+      title: options.querySelector('strong'), description: options.querySelector('p'),
+      choices: options.querySelector('.choices'), back: options.querySelector('.return'),
+      currentUrl: rawUrl, currentTitle: '', lastScroll: null, loadingBar,
+      addrBtn, addrHost, addrSep, addrDetail, copiedPill,
     };
-
-    try {
-      activeModal.lastHost = new URL(rawUrl).hostname.toLowerCase();
-    } catch {
-      activeModal.lastHost = '';
+    const modal = activeModal;
+    signIn.addEventListener('click', e => {
+      if (e.isTrusted && activeModal === modal) showOptions(modal, 'manual');
+    });
+    modal.back.addEventListener('click', () => {
+      modal.manualConsent = false;
+      options.hidden = true;
+      applyModalSettings();
+    });
+    options.querySelector('.full-tab').addEventListener('click', promotePeekModal);
+    for (const consent of ['once', 'always']) {
+      options.querySelector('.' + consent).addEventListener('click', e => {
+        if (!e.isTrusted || activeModal !== modal || options.hidden || modal.choices.hidden ||
+            !settings.preserveCookies) return;
+        navigateExistingModal(modal.entryUrl, consent);
+      });
     }
-
     applyModalSettings();
     updateModalAddress(rawUrl, '');
 
     let copiedTimer = null;
+    function flashCopied() {
+      copiedPill.classList.add('visible');
+      clearTimeout(copiedTimer);
+      copiedTimer = setTimeout(() => copiedPill.classList.remove('visible'), 1300);
+    }
+
     async function triggerCopy() {
       if (!activeModal) return;
       const ok = await copyText(activeModal.currentUrl);
       if (ok) {
-        copiedPill.classList.add('visible');
-        clearTimeout(copiedTimer);
-        copiedTimer = setTimeout(() => copiedPill.classList.remove('visible'), 1300);
+        flashCopied();
       }
     }
+
+    activeModal.triggerCopy = triggerCopy;
+    activeModal.flashCopied = flashCopied;
 
     // Dismiss when clicking the blurred background outside the modal card
     backdrop.addEventListener('mousedown', (e) => {
@@ -666,148 +791,103 @@
     btnPromote.addEventListener('click', () => promotePeekModal());
     btnClose.addEventListener('click', () => closePeekModal(true));
 
-    iframe.addEventListener('load', () => {
-      setModalLoading(false);
-    });
-
     document.documentElement.appendChild(host);
+    observer.observe(document.documentElement, { childList: true });
     requestAnimationFrame(() => {
-      if (activeModal && activeModal.backdrop === backdrop) {
-        backdrop.classList.add('open');
-      }
+      if (activeModal === modal) backdrop.classList.add('open');
     });
-
-    const prepared = await preparePromise;
-    if (!activeModal || activeModal.token !== token) return;
-
-    const finalUrl = prepared?.url || rawUrl;
-    try {
-      activeModal.lastHost = new URL(finalUrl).hostname.toLowerCase();
-    } catch {
-      activeModal.lastHost = '';
-    }
-    updateModalAddress(finalUrl, '');
-    iframe.src = finalUrl;
+    await navigateExistingModal(rawUrl);
   }
 
-  // =========================================================================
-  // Peek Iframe Bridge (runs ONLY inside our Peek modal's iframe)
-  // =========================================================================
+  function frameEvent(type, fields) {
+    return safeSendMessage({ action: 'FRAME_EVENT', type, ...fields });
+  }
 
-  function initPeekFrameBridge() {
-    if (!isPeekFrame || !peekFrameToken) return;
 
+  // A sign-in redirect can block the canvas while leaving the manager usable.
+  // Only consider Storybook's own same-origin canvas. The worker independently
+  // checks for a failed child navigation before opening the manager in a window.
+  function watchStorybookCanvas(allowFallback) {
+    function check(canvas) {
+      if (!(canvas instanceof HTMLIFrameElement) || canvas.id !== 'storybook-preview-iframe' ||
+          !canvas.isConnected || canvas.hasAttribute('srcdoc') ||
+          (canvas.hasAttribute('sandbox') && !canvas.sandbox.contains('allow-same-origin'))) return;
+      let url;
+      try { url = new URL(canvas.src); } catch { return; }
+      if (url.origin !== location.origin || !url.pathname.endsWith('/iframe.html')) return;
+      if (canvas.contentDocument) {
+        // Keyboard events do not bubble from a focused component to its manager.
+        canvas.contentWindow.addEventListener('keydown', handleKeyDownCapture, true);
+        canvas.contentWindow.addEventListener('keydown', handleKeyDown);
+      } else if (allowFallback) {
+        frameEvent('blocked-canvas');
+      }
+    }
+    document.addEventListener('load', event => {
+      if (event.isTrusted) check(event.target);
+    }, true);
+    check(document.getElementById('storybook-preview-iframe'));
+  }
+
+  // Only attach after the worker checks the browser's parent/document IDs.
+  async function initPeekFrameBridge() {
+    if (isTopFrame || isPeekFrame) return;
+    const key = window.name.startsWith(PEEK_FRAME_PREFIX) ? window.name.slice(PEEK_FRAME_PREFIX.length) : '';
+    const response = await safeSendMessage({ action: 'FRAME_READY', key });
+    if (!response?.ok || isPeekFrame) return;
+    isPeekFrame = true;
+    watchStorybookCanvas(response.trusted);
+    if (response.trusted) {
+      // Leave SPA handlers, downloads, shortcuts, fragments and new tabs alone.
+      window.addEventListener('click', event => {
+        if (!event.isTrusted || event.defaultPrevented || event.button !== 0 ||
+            event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        const link = event.composedPath().find(node => node instanceof HTMLAnchorElement);
+        if (!link || (link.target && link.target !== '_self')) return;
+        const url = findPeekableUrlFromEvent(event);
+        if (!url) return;
+        event.preventDefault();
+        if (new URL(url).origin === location.origin) frameEvent('navigate', { url });
+        else triggerOpenUrl(url);
+      });
+    }
     let lastReportedUrl = '';
     let lastReportedTitle = '';
-
     function reportInfo(force) {
       const url = window.location.href;
       const title = document.title || '';
       if (!force && url === lastReportedUrl && title === lastReportedTitle) return;
       lastReportedUrl = url;
       lastReportedTitle = title;
-
-      try {
-        window.top.postMessage(
-          {
-            type: 'PEEK_FRAME_INFO',
-            token: peekFrameToken,
-            url,
-            title,
-          },
-          '*'
-        );
-      } catch {
-        // Ignore cross-window errors if top frame closed
+      frameEvent('info', { url, title });
+    }
+    reportInfo(true);
+    function watchTitle() {
+      reportInfo(false);
+      if (document.head) {
+        new MutationObserver(() => reportInfo(false))
+          .observe(document.head, { subtree: true, childList: true, characterData: true });
       }
     }
-
-    reportInfo(true);
-
-    window.addEventListener('DOMContentLoaded', () => {
-      reportInfo(true);
-      const target = document.head || document.documentElement;
-      if (target && typeof MutationObserver !== 'undefined') {
-        const observer = new MutationObserver(() => reportInfo(false));
-        observer.observe(target, { subtree: true, childList: true, characterData: true });
-      }
-    });
-
-    window.addEventListener('load', () => reportInfo(true));
+    if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', watchTitle, { once: true });
+    else watchTitle();
+    window.addEventListener('load', () => reportInfo(false));
     window.addEventListener('popstate', () => reportInfo(false));
     window.addEventListener('hashchange', () => reportInfo(false));
-
-    // Report scroll position (throttled) so promoting to a full tab preserves scroll location.
-    let scrollTimer = null;
-    window.addEventListener(
-      'scroll',
-      () => {
-        if (scrollTimer) return;
-        scrollTimer = setTimeout(() => {
-          scrollTimer = null;
-          try {
-            window.top.postMessage(
-              {
-                type: 'PEEK_FRAME_SCROLL',
-                token: peekFrameToken,
-                scrollX: Math.round(window.scrollX || 0),
-                scrollY: Math.round(window.scrollY || 0),
-              },
-              '*'
-            );
-          } catch {
-            // Ignore
-          }
-        }, 120);
-      },
-      { passive: true }
-    );
-
-    // Catch client-side SPA navigations (Next.js / Vercel / React Router) without monkeypatching page code.
-    window.addEventListener(
-      'click',
-      () => {
-        setTimeout(() => reportInfo(false), 120);
-        setTimeout(() => reportInfo(false), 500);
-      },
-      { capture: true }
-    );
-
-    // Handle Back / Forward / Reload commands sent from the modal header
-    window.addEventListener('message', (event) => {
-      if (event.source !== window.top) return;
-      const data = event.data;
-      if (!data || data.type !== 'PEEK_FRAME_CMD' || data.token !== peekFrameToken) return;
-
-      if (data.cmd === 'back') {
-        window.history.back();
-      } else if (data.cmd === 'forward') {
-        window.history.forward();
-      } else if (data.cmd === 'reload') {
-        window.location.reload();
-      }
-    });
+    window.navigation?.addEventListener('currententrychange', () => reportInfo(false));
+    let scrollTimer;
+    window.addEventListener('scroll', () => {
+      if (scrollTimer) return;
+      scrollTimer = setTimeout(() => {
+        scrollTimer = null;
+        frameEvent('scroll', { x: Math.round(window.scrollX), y: Math.round(window.scrollY) });
+      }, 100);
+    }, { passive: true });
   }
 
-  // =========================================================================
-  // Link Click Interception & Keyboard Shortcuts
-  // =========================================================================
-
   function triggerOpenUrl(url) {
-    if (isTopFrame) {
-      openPeekModal(url);
-    } else if (isPeekFrame) {
-      try {
-        window.top.postMessage(
-          { type: 'PEEK_FRAME_ACTION', token: peekFrameToken, action: 'navigate', url },
-          '*'
-        );
-      } catch {
-        // Ignore
-      }
-    } else {
-      safeSendMessage({ action: 'RELAY_OPEN_PEEK', url });
-    }
+    if (isTopFrame) openPeekModal(url);
+    else safeSendMessage({ action: 'RELAY_OPEN_PEEK', url });
   }
 
   function handleMouseDown(event) {
@@ -852,24 +932,56 @@
   }
 
   function dispatchPeekAction(action) {
-    if (isTopFrame) {
+    if (nativePreview && !activeModal) {
+      safeSendMessage({ action: 'WINDOW_CMD', cmd: action, scroll: { x: scrollX, y: scrollY } });
+    } else if (isTopFrame) {
       if (action === 'close') closePeekModal(true);
       if (action === 'promote') promotePeekModal();
     } else if (isPeekFrame) {
-      try {
-        window.top.postMessage(
-          { type: 'PEEK_FRAME_ACTION', token: peekFrameToken, action },
-          '*'
-        );
-      } catch {
-        // Ignore
+      frameEvent(action);
+    }
+  }
+
+  function isCopyUrlShortcut(event) {
+    const primaryMod = isMac
+      ? event.metaKey && !event.ctrlKey
+      : event.ctrlKey && !event.metaKey;
+    return (
+      primaryMod &&
+      event.shiftKey &&
+      !event.altKey &&
+      typeof event.key === 'string' &&
+      event.key.toLowerCase() === 'c'
+    );
+  }
+
+  function handleKeyDownCapture(event) {
+    if (!isExtensionAlive() || !event.isTrusted || event.isComposing) return;
+    if (isTopFrame && !activeModal && !nativePreview) return;
+    if (!isTopFrame && !isPeekFrame) return;
+
+    // Cmd+Shift+C (macOS) / Ctrl+Shift+C -> Copy preview URL (Arc/Dia muscle memory)
+    if (isCopyUrlShortcut(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+
+      if (isTopFrame && activeModal) {
+        activeModal.triggerCopy();
+      } else if (nativePreview) {
+        copyText(location.href);
+      } else if (isPeekFrame) {
+        // Copy right here while this frame holds user activation, then flash header badge.
+        copyText(window.location.href).then((ok) => {
+          dispatchPeekAction(ok ? 'copied-url' : 'copy-url');
+        });
       }
     }
   }
 
   function handleKeyDown(event) {
-    if (!isExtensionAlive() || event.isComposing) return;
-    if (isTopFrame && !activeModal) return;
+    if (!isExtensionAlive() || !event.isTrusted || event.isComposing) return;
+    if (isTopFrame && !activeModal && !nativePreview) return;
     if (!isTopFrame && !isPeekFrame) return;
 
     // Option/Alt + Enter -> Open in full tab (when not typing in an input)
@@ -918,53 +1030,47 @@
   window.addEventListener('mousedown', handleMouseDown, { capture: true });
   window.addEventListener('click', handleClick, { capture: true });
   window.addEventListener('auxclick', handleAuxClick, { capture: true });
+  window.addEventListener('keydown', handleKeyDownCapture, { capture: true });
   window.addEventListener('keydown', handleKeyDown, { capture: false });
 
-  // Top-frame listeners for iframe bridge messages & extension commands
-  if (isTopFrame) {
-    window.addEventListener('message', (event) => {
-      if (!activeModal || event.source !== activeModal.iframe.contentWindow) return;
-      const data = event.data;
-      if (!data || data.token !== activeModal.token) return;
-
-      if (data.type === 'PEEK_FRAME_INFO') {
-        activeModal.lastScroll = null;
-        updateModalAddress(data.url, data.title);
-        setModalLoading(false);
-
-        // If the Peek iframe navigated to a new host, refresh cookie rules for that host too.
-        try {
-          const nextHost = new URL(data.url).hostname.toLowerCase();
-          if (nextHost && nextHost !== activeModal.lastHost) {
-            activeModal.lastHost = nextHost;
-            safeSendMessage({
-              action: 'PEEK_FRAME_NAVIGATED',
-              url: data.url,
-              pageUrl: window.location.href,
-            });
-          }
-        } catch {
-          // Ignore malformed URLs
-        }
-      } else if (data.type === 'PEEK_FRAME_SCROLL') {
-        activeModal.lastScroll = {
-          x: Number(data.scrollX) || 0,
-          y: Number(data.scrollY) || 0,
-        };
-      } else if (data.type === 'PEEK_FRAME_ACTION') {
-        if (data.action === 'close') {
-          closePeekModal(true);
-        } else if (data.action === 'promote') {
-          promotePeekModal();
-        } else if (data.action === 'navigate' && data.url) {
-          navigateExistingModal(data.url);
-        }
+  function handleFrameEvent(message) {
+    const modal = activeModal;
+    if (!modal || modal.token !== message.token) return;
+    if (message.type === 'info') {
+      if (modal.currentUrl !== message.url) modal.lastScroll = null;
+      if (!modal.ready && !modal.manualConsent) {
+        modal.options.hidden = true;
+        applyModalSettings();
       }
-    });
+      modal.ready = true;
+      clearTimeout(modal.loadTimer);
+      updateModalAddress(message.url, message.title);
+      setModalLoading(false);
+      if (message.vercelLogin && !modal.trusted && modal.canTrust && settings.preserveCookies) {
+        modal.iframe.remove();
+        showOptions(modal, 'vercel');
+      }
+    } else if (message.type === 'window-fallback' && modal.trusted) {
+      clearTimeout(modal.loadTimer);
+      modal.iframe.remove();
+      setModalLoading(false);
+      if (message.opened) modal.card.hidden = true;
+      else showOptions(modal);
+    } else if (message.type === 'scroll') {
+      modal.lastScroll = { x: message.x, y: message.y };
+    } else if (message.type === 'close') closePeekModal();
+    else if (message.type === 'promote') promotePeekModal();
+    else if (message.type === 'copy-url') modal.triggerCopy();
+    else if (message.type === 'copied-url') modal.flashCopied();
+  }
 
+  if (isTopFrame) {
+    window.addEventListener('pagehide', () => closePeekModal());
     if (isExtensionAlive()) {
       // Restore scroll position if this tab was just promoted from a Peek preview.
       safeSendMessage({ action: 'CONSUME_PROMOTED_SCROLL' }).then((res) => {
+        nativePreview = Boolean(res?.native);
+        if (nativePreview) watchStorybookCanvas(false);
         if (!res || !res.scroll || (res.scroll.x === 0 && res.scroll.y === 0)) return;
         const { x, y } = res.scroll;
         const applyScroll = () => window.scrollTo(x, y);
@@ -979,6 +1085,15 @@
       chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (!message || typeof message !== 'object') return false;
 
+        if (message.action === 'NAVIGATING' && activeModal?.token === message.token) {
+          activeModal.ready = false;
+          activeModal.lastScroll = null;
+          updateModalAddress(message.url, '');
+          setModalLoading(true);
+        }
+        if (message.action === 'HOST_LOADED' && activeModal?.token === message.token) activeModal.onFrameLoad();
+        if (message.action === 'FRAME_EVENT') handleFrameEvent(message);
+        if (message.action === 'CLOSED' && activeModal?.token === message.token) closePeekModal(false);
         if (message.action === 'OPEN_PEEK_MODAL' && message.url) {
           openPeekModal(message.url);
           sendResponse({ ok: true });
@@ -986,10 +1101,16 @@
         }
 
         if (message.action === 'PEEK_COMMAND') {
-          if (message.command === 'promote-to-tab' && activeModal) {
-            promotePeekModal();
-          } else if (message.command === 'close-preview' && activeModal) {
-            closePeekModal(true);
+          if (message.command === 'promote-to-tab' && (activeModal || nativePreview)) {
+            dispatchPeekAction('promote');
+          } else if (message.command === 'close-preview' && (activeModal || nativePreview)) {
+            dispatchPeekAction('close');
+          } else if (message.command === 'copy-url') {
+            if (activeModal) {
+              activeModal.triggerCopy();
+            } else {
+              copyText(window.location.href);
+            }
           }
           sendResponse({ ok: true });
           return false;
@@ -998,8 +1119,15 @@
         return false;
       });
     }
-  } else if (isPeekFrame) {
-    initPeekFrameBridge();
+  } else if (isExtensionAlive()) {
+    chrome.runtime.onMessage.addListener(message => {
+      if (message.action === 'ATTACH_FRAME') initPeekFrameBridge();
+      if (!isPeekFrame || message.action !== 'FRAME_CMD') return;
+      if (message.cmd === 'back') window.history.back();
+      if (message.cmd === 'forward') window.history.forward();
+      if (message.cmd === 'reload') window.location.reload();
+    });
+    if (window.name.startsWith(PEEK_FRAME_PREFIX)) initPeekFrameBridge();
   }
 
   loadSettings();

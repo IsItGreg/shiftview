@@ -11,8 +11,7 @@ const {
   matchesClickTrigger,
   unwrapRedirectUrl,
   getPreviewableUrl,
-  buildCookieRuleGroups,
-  isLikelySameSite,
+  trustPair, samePair, webUrl,
   formatDisplayAddress,
   formatTriggerLabel,
 } = ShiftViewShared;
@@ -87,31 +86,35 @@ test('getPreviewableUrl validates http(s) links and ignores non-http, download, 
   assert.equal(getPreviewableUrl('https://vercel.com/file.zip', 'https://vercel.com/file.zip', page, true), null);
 });
 
-test('buildCookieRuleGroups separates host-only cookies from parent domain cookies and drops invalid header values', () => {
-  const groups = buildCookieRuleGroups('app.vercel.com', [
-    { name: 'host_tok', value: 'abc', hostOnly: true, domain: 'app.vercel.com' },
-    { name: 'authorization', value: 'xyz', hostOnly: false, domain: '.vercel.com' },
-    { name: 'bad_crlf', value: 'a\r\nb', hostOnly: true, domain: 'app.vercel.com' },
-    { name: 'bad_unicode', value: 'hi🚀', hostOnly: false, domain: '.vercel.com' },
-  ]);
-
-  assert.equal(groups.length, 2);
-  assert.deepEqual(groups[0], {
-    domain: 'app.vercel.com',
-    cookieHeader: 'host_tok=abc; authorization=xyz',
-    priority: 3,
-  });
-  assert.deepEqual(groups[1], {
-    domain: 'vercel.com',
-    cookieHeader: 'authorization=xyz',
-    priority: 2,
-  });
+test('grants bind exact HTTPS source and destination origins including ports', () => {
+  const pair = trustPair('https://ISSUES.example:443/a', 'https://alpha.vercel.app/branch');
+  assert.deepEqual(pair, { from: 'https://issues.example', to: 'https://alpha.vercel.app' });
+  assert.ok(samePair(pair, trustPair('https://issues.example/b', 'https://alpha.vercel.app/next')));
+  for (const url of ['https://beta.vercel.app', 'https://alpha.vercel.app:444', 'https://sub.alpha.vercel.app']) {
+    assert.equal(samePair(pair, trustPair(pair.from, url)), false);
+  }
+  assert.equal(samePair(pair, trustPair(pair.to, pair.from)), false);
+  assert.equal(trustPair('http://issues.example', pair.to), null);
+  assert.equal(trustPair(pair.from, 'http://alpha.vercel.app'), null);
 });
 
-test('isLikelySameSite distinguishes same-site vs cross-site URLs', () => {
-  assert.equal(isLikelySameSite('https://mail.google.com/mail', 'https://docs.google.com/doc'), true);
-  assert.equal(isLikelySameSite('https://vercel.com/a', 'https://vercel.com/b'), true);
-  assert.equal(isLikelySameSite('https://mail.google.com/mail', 'https://vercel.com/dashboard'), false);
+test('only canonical Arkham app deployment hosts offer API sign-in', () => {
+  const source = 'https://start.test';
+  const deployment = 'https://arkham-git-branch.vercel.arkm.com';
+  assert.equal(trustPair(source, deployment + '/explorer').api, 'https://api.arkm.com');
+  for (const other of [deployment + ':444', deployment + '.test', 'https://storybook-git-main.vercel.arkm.com',
+    'https://child.arkham-git-branch.vercel.arkm.com', 'https://arkham-git-branch.vercel.app',
+    'https://arkham-public.arkm.com', 'https://api.arkm.com']) {
+    assert.equal(trustPair(source, other).api, undefined);
+  }
+});
+
+test('reject credentials, local schemes and malformed links even after redirect unwrapping', () => {
+  for (const url of ['file:///tmp', 'javascript:void(0)', 'https://user:pass@example.com/', 'not a URL']) {
+    assert.equal(webUrl(url), null);
+  }
+  const wrapped = 'https://slack-redir.net/link?url=https%3A%2F%2Fuser%40example.com';
+  assert.equal(getPreviewableUrl(wrapped, wrapped), null);
 });
 
 test('formatDisplayAddress and formatTriggerLabel format cleanly', () => {

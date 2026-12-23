@@ -1,26 +1,37 @@
 # ShiftView
 
-A lightweight Manifest V3 browser extension for Chrome, Dia, and Chromium browsers—built as a drop-in replacement for **Arc / Dia Peek** that actually preserves your sign-in state.
+Inspired by Arc’s Peek feature, ShiftView lets you preview links in Chrome without losing your place.
 
-Hold `Shift` (or your custom hotkey) and click any link to open it in a centered modal right inside the current tab over a blurred backdrop. Click the blurred background or press `Esc` to dismiss, or click `⤢` to promote it into a full tab right next to the current one.
+Shift+Click a link to preview it over a blurred backdrop in your current tab. Press Escape or click outside to dismiss it. Use the expand button to open the page next to your original tab and restore your scroll position where possible.
 
-## Why ShiftView?
+[Privacy policy](PRIVACY.md) · [Report an issue](https://github.com/IsItGreg/shiftview/issues) · [Store listing](store-assets/store-listing.md)
 
-Built-in preview overlays like Dia's Peek often drop your signed-in session on cross-site links (especially Vercel deployments, protected previews, and authenticated apps).
+**Try it after installing.** Refresh this page and Shift+Click [Example Domain](https://example.com/). Press Esc to return here. No account is needed.
 
-ShiftView keeps you signed in inside the in-tab modal by installing **tab-scoped session `declarativeNetRequest` rules** only while a preview is open (and removing them immediately when you close it or leave the tab):
+![ShiftView displaying a sample report over the original page](store-assets/screenshot-3-1280x800.png)
 
-- **Framing bypass (active tab only):** Strips `X-Frame-Options` and `CSP` framing headers on `sub_frame` requests for the active tab so apps like Vercel, GitHub, and Linear can load inside the overlay.
-- **Cross-site cookie preservation:** Reads your existing cookies for the target domain via `chrome.cookies` and attaches them to the preview frame's requests—including Service Worker requests (`TAB_ID_NONE`), so tools like Storybook's MSW (`mockServiceWorker.js`) authenticate cleanly too.
-- **Vercel Deployment Protection SSO support:** Automatically completes the `preview → vercel.com/sso-api → preview` handshake in the background worker for fresh preview URLs that don't have `_vercel_jwt` yet, and stays live-synced via `chrome.cookies.onChanged`.
-- **Redirect unwrapping:** Unwraps Gmail (`google.com/url?q=...`) and Slack (`slack-redir.net/link?url=...`) redirect wrappers so destination links load directly.
+Thanks to the team at [The Browser Company](https://thebrowser.company/) for creating Peek in [Arc](https://arc.net/). ShiftView is an independent project.
 
-## Features
+## Using previews
 
-- **In-tab blurred modal:** Rounded floating panel over a dimmed + blurred backdrop—no separate OS window or tab clutter.
-- **Instant dismiss:** Click the blurred background outside the panel or press `Esc` (double-`Esc` when focused in a text input) to return straight to your original page untouched.
-- **Built-in preview toolbar:** Back, Forward, Reload, clickable `domain / Page Title` (click to copy URL), Copy URL, **Open in Full Tab (`⤢`)** with scroll-position handoff, and **Close (`×`)**.
-- **Customizable trigger:** Defaults to `⇧ Shift + Click`, configurable to any modifier combo (`⌥ Opt`, `⌃ Ctrl`, `⌘ Cmd`, `⇧ Shift`) plus optional Middle Click, and a **Right-click → Open link in ShiftView** context menu item.
+- Use Shift+Click, customize the modifier keys, enable middle-click, or right-click a link and select **Open link in ShiftView**.
+- Use Back, Forward and Reload inside the preview. Click the address or copy button to copy its URL.
+- Pick Compact, Balanced or Large in the extension popup and adjust blur, dismissal and shortcuts.
+- Ordinary previews use normal browser cookies and embedding restrictions. ShiftView unwraps supported Google and Slack links before opening them.
+
+## Trusted previews
+
+Select **Use sign-in** in the preview toolbar if a site shows you as signed out. If embedding fails, ShiftView offers the same choice directly. Use **Allow once** or **Always allow** only when you trust both sites. The latter remembers one specific HTTPS source and destination, including ports. A new deployment hostname requires a separate decision.
+
+Open **Trusted sites** in the popup to add a destination for the current HTTPS page or remove a saved pair. Turning off **Enable trusted previews** pauses all saved pairs. Both revocation and disabling trusted previews close the affected previews.
+
+For approved sites, an extension-owned frame loads the destination. Session rules are restricted to the source tab and the HTTPS hosts named in the approval. Only the extension-initiated frame load can have X-Frame-Options removed. Content Security Policy and cross-origin isolation headers remain intact. Cookie rules apply to eligible first-party resource requests for the destination, respecting cookie paths and browser stores. ShiftView does not add rules for requests outside a tab. Chrome cannot match a specific iframe ID in these rules, so other requests matching all conditions in the same tab can be affected.
+
+When a deployment sends the preview to Vercel’s login page, ShiftView offers **Allow once** or **Always allow** for the original deployment. **Open in full tab** also opens that deployment. After approval, a temporary inactive tab can complete the normal sign-in flow, including on custom deployment domains. If embedding is still blocked, an approved preview can open in a separate Chrome window over the original page. Chrome controls its final size and position. Escape and the full-tab shortcut also work there.
+
+Storybook previews stay in the tab when the component canvas loads. If the browser blocks that canvas inside an approved preview, ShiftView removes its temporary rules and opens the selected story in the same centered preview window. Press Escape to return to the original page.
+
+Arkham web app previews on `arkham-*.vercel.arkm.com` use a separate API. The sign-in prompt names `api.arkm.com` when approval will also use your existing Arkham session for GET requests to that API. Approvals from older versions need renewal. Choose **Use sign-in** if the page loads without prompting. Address lookups stay inside the overlay, including when the session expires. For actions that need a signed-in write request, open a full tab.
 
 ## Install (Load Unpacked)
 
@@ -34,6 +45,7 @@ ShiftView keeps you signed in inside the in-tab modal by installing **tab-scoped
 | Action | macOS | Windows / Linux |
 | --- | --- | --- |
 | Open link in ShiftView | `⇧ Shift + Click` (configurable) | `Shift + Click` (configurable) |
+| Copy preview URL | `⌘⇧C` | `Ctrl + Shift + C` |
 | Open preview in full tab | `⌥ Option + Enter` or `⌥⇧E` | `Alt + Enter` or `Alt + Shift + E` |
 | Close preview | Click blurred backdrop, `Esc`, or `⌥⇧W` | Click blurred backdrop, `Esc`, or `Alt + Shift + W` |
 
@@ -41,13 +53,16 @@ You can customize the browser-level shortcuts at `chrome://extensions/shortcuts`
 
 ## Limitations
 
-- Sites that authenticate purely via `localStorage` / `IndexedDB` rather than cookies may still hit Chrome's cross-site storage partitioning inside iframes; click `⤢` anytime to open the current URL in a full tab.
-- Promoting a preview to a full tab opens a real browser tab (preserving your scroll position), as Chromium extensions cannot detach an `<iframe>` into a top-level tab without reloading.
+Browser settings, service workers, additional authentication domains and partitioned website storage can affect sign-in. Open a full tab to continue if needed. Promotion reloads the page and restores scrolling on a best-effort basis. Browser-internal pages and protected Chrome pages do not allow extension content scripts.
 
 ## Tests
 
-No build step is required. Run the unit tests with:
+Run `node --test test/*.test.mjs` with Node 20 or newer. The extension itself needs no build step.
 
-```bash
-node --test test/shared.test.mjs
-```
+The optional `node test/chrome-smoke.cjs` test needs OpenSSL, Playwright Core and a local Chrome for Testing executable. Set `CHROME_FOR_TESTING` to the executable path if it is outside Playwright's cache. Set `SHIFTVIEW_DIR` to an extracted ZIP to test the package. It uses loopback HTTPS fixtures, dummy cookies and a disposable profile.
+
+## Packaging
+
+Run `./package.sh` with Python 3.9 or newer to build `dist/shiftview-<version>.zip`. The upload contains the manifest at the archive root, the extension files, icons and license. The script checks icon dimensions and archive integrity, then prints a SHA-256 digest. The [store listing](store-assets/store-listing.md) has copy for each dashboard field and reviewer instructions.
+
+To regenerate the store screenshots and promotional artwork, run `node store-assets/src/capture.cjs` with the browser test prerequisites above. The capture uses synthetic pages and a temporary profile. Set `SHIFTVIEW_DIR` to the extracted upload to capture that build. Set `STORE_OUTPUT` to write to a separate directory. The `--icon` option renders just the padded 128px icon from the source artwork.

@@ -1,24 +1,39 @@
 {
   "manifest_version": 3,
   "name": "ShiftView",
-  "version": "0.1.0",
-  "description": "Shift+Click in-tab link preview over a blurred backdrop that preserves your sign-in state — built to replace Arc/Dia Peek.",
-  "minimum_chrome_version": "102",
+  "version": "0.2.4",
+  "description": "Shift+Click links to preview them in your tab. Keep your place, open a full tab, and choose where to use signed-in previews.",
+  "minimum_chrome_version": "106",
   "permissions": [
     "storage",
     "contextMenus",
     "cookies",
-    "declarativeNetRequest"
+    "webNavigation",
+    "declarativeNetRequest",
+    "clipboardWrite"
   ],
   "host_permissions": [
-    "<all_urls>"
+    "http://*/*",
+    "https://*/*"
   ],
   "background": {
     "service_worker": "background.js"
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "ShiftView settings"
+    "default_title": "ShiftView settings",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
   },
   "content_scripts": [
     {
@@ -28,6 +43,12 @@
       "all_frames": true
     }
   ],
+  "web_accessible_resources": [
+    {
+      "resources": ["preview.html"],
+      "matches": ["https://*/*"]
+    }
+  ],
   "commands": {
     "promote-to-tab": {
       "suggested_key": {
@@ -35,6 +56,13 @@
         "mac": "Alt+Shift+E"
       },
       "description": "Open current ShiftView preview in a full tab"
+    },
+    "copy-url": {
+      "suggested_key": {
+        "default": "Alt+Shift+C",
+        "mac": "Command+Shift+C"
+      },
+      "description": "Copy URL (ShiftView preview if open, otherwise current tab)"
     },
     "close-preview": {
       "suggested_key": {

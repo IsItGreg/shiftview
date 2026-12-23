@@ -68,9 +68,25 @@
         </label>
         <label class="check-row">
           <input type="checkbox" id="preserve-cookies" />
-          <span>Preserve cross-site sign-in cookies (Vercel, GitHub, etc.)</span>
+          <span>Enable trusted previews</span>
         </label>
       </div>
+    </section>
+
+    <section class="section trust" id="trust">
+      <details id="sites">
+        <summary>Trusted sites <span id="site-count"></span></summary>
+        <p class="hint" id="trust-hint">Trusted previews use the destination’s cookies and relax its frame restriction. Sites that still block embedding open in a separate window. Approve only HTTPS pairs you trust on this device.</p>
+        <ul id="pairs" aria-label="Trusted site pairs"></ul>
+        <form id="add-site">
+          <label for="destination">From <strong id="source"></strong> to</label>
+          <div class="site-input">
+            <input id="destination" type="text" placeholder="app.example.com" required spellcheck="false" autocomplete="off" autocapitalize="none" />
+            <button class="mod-btn" type="submit">Trust</button>
+          </div>
+        </form>
+        <p class="hint" id="trust-status" role="status"></p>
+      </details>
     </section>
 
     <section class="section shortcuts">
@@ -82,6 +98,10 @@
         <div class="shortcut-row">
           <span>Open in full tab</span>
           <span class="keys" id="key-promote"></span>
+        </div>
+        <div class="shortcut-row">
+          <span>Copy preview URL</span>
+          <span class="keys" id="key-copy"></span>
         </div>
         <div class="shortcut-row">
           <span>Close preview</span>
